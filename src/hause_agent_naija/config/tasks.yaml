@@ -1,0 +1,40 @@
+scrape_housing_data_task:
+  description: >
+    Scrape available listings across Nigerian online portals and local
+    channels. Extract standardized fields: city, neighborhood/area, price in
+    NGN, number of bedrooms, availability date, landlord/agent contact,
+    and source platform.
+  expected_output: >
+    A cleaned dataset (JSON/CSV) of property listings with columns:
+    City, Area, Price_NGN, Bedrooms, Availability, Contact, Source, ScrapeTimestamp.
+  agent: housing_data_scraper
+
+match_housing_preferences_task:
+  description: >
+    Match the user’s requirements (budget in NGN, preferred city/area,
+    bedrooms, furnished/unfurnished, max commute) against the scraped dataset.
+  expected_output: >
+    A ranked shortlist of live listings matching preferences with score,
+    distance estimate to work (if provided), and affordability banding.
+  agent: housing_matcher
+
+check_housing_risk_task:
+  description: >
+    Review shortlisted listings for Nigerian-specific risks: fake agents,
+    unusually low prices, lack of proof of ownership, and unsafe neighborhoods.
+  expected_output: >
+    Annotated shortlist where each listing has risk flags, a short reason, and
+    a confidence score for each flag.
+  agent: housing_risk_checker
+
+generate_housing_report_task:
+  description: >
+    Produce a concise housing options report tailored for Nigerian renters
+    with actionable summaries and next steps.
+  expected_output: >
+    A markdown or JSON report containing:
+    - Top 5 matches with price (NGN) and affordability band
+    - Availability and contact details
+    - Key safety/risk notes for each property
+    - Recommended next steps and negotiation tips for Nigerian market
+  agent: housing_reporter

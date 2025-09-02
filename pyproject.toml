@@ -1,0 +1,26 @@
+[project]
+name = "hause_agent_naija"
+version = "0.1.0"
+description = "hause_agent_naija using crewAI"
+authors = [{ name = "Your Name", email = "you@example.com" }]
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "crewai[tools]>=0.152.0,<1.0.0",
+    "streamlit>=1.24.0",
+    "requests>=2.28.0",
+    "python-dotenv>=1.0.0",
+]
+
+[project.scripts]
+hause_agent_naija = "hause_agent_naija.main:run"
+run_crew = "hause_agent_naija.main:run"
+train = "hause_agent_naija.main:train"
+replay = "hause_agent_naija.main:replay"
+test = "hause_agent_naija.main:test"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.crewai]
+type = "crew"

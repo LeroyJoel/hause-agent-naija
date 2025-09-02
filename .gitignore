@@ -1,0 +1,15 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+.env
+__pycache__/
+.DS_Store
+CONTRIBUTING.md
+loom_presentation.md
+loom_presentation.txt
