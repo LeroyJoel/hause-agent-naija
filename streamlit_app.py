@@ -4,6 +4,7 @@ import sys
 import json
 import re
 from datetime import datetime
+import time
 
 # Ensure local `src/` is on sys.path so `hause_agent_naija` can be imported when
 # running `streamlit run streamlit_app.py` from the repo root.
@@ -42,382 +43,495 @@ except ModuleNotFoundError:
         _st.error(f"Failed to import local package 'hause_agent_naija': {e}\nMake sure you're running Streamlit from the project root and that 'src' contains the package.")
         raise
 
-st.set_page_config(page_title="Hause Agent Naija", layout="wide")
+st.set_page_config(page_title="Hause Agent Naija", layout="wide", page_icon="🏠")
 
-st.title("Hause Agent Naija — Live Estate Intelligence")
+# Custom CSS for better styling
+st.markdown("""
+<style>
+    .main-header {
+        text-align: center;
+        color: #2E8B57;
+        font-size: 3rem;
+        margin-bottom: 1rem;
+        font-weight: bold;
+    }
+    
+    .sub-header {
+        text-align: center;
+        color: #666;
+        font-size: 1.2rem;
+        margin-bottom: 2rem;
+    }
+    
+    .chat-container {
+        background-color: #f8f9fa;
+        border-radius: 10px;
+        padding: 20px;
+        margin: 20px 0;
+        border-left: 4px solid #2E8B57;
+    }
+    
+    .property-card {
+        background: white;
+        border-radius: 10px;
+        padding: 20px;
+        margin: 15px 0;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        border-left: 4px solid #2E8B57;
+    }
+    
+    .property-title {
+        color: #2E8B57;
+        font-size: 1.4rem;
+        font-weight: bold;
+        margin-bottom: 10px;
+    }
+    
+    .property-price {
+        color: #e74c3c;
+        font-size: 1.3rem;
+        font-weight: bold;
+    }
+    
+    .property-details {
+        color: #555;
+        margin: 10px 0;
+    }
+    
+    .risk-flag {
+        background-color: #fff3cd;
+        border: 1px solid #ffeaa7;
+        border-radius: 5px;
+        padding: 10px;
+        margin: 10px 0;
+    }
+    
+    .safety-note {
+        background-color: #d1ecf1;
+        border: 1px solid #bee5eb;
+        border-radius: 5px;
+        padding: 10px;
+        margin: 10px 0;
+    }
+    
+    .status-processing {
+        color: #f39c12;
+        font-weight: bold;
+    }
+    
+    .status-complete {
+        color: #27ae60;
+        font-weight: bold;
+    }
+    
+    .tips-section {
+        background-color: #e8f5e8;
+        border-radius: 10px;
+        padding: 20px;
+        margin: 20px 0;
+    }
+    
+    .example-queries {
+        background-color: #f0f8ff;
+        border-radius: 10px;
+        padding: 15px;
+        margin: 15px 0;
+    }
+</style>
+""", unsafe_allow_html=True)
 
-# Plain UI styles: set system font, constrain report width, limit heading sizes, and prevent overflow
-st.markdown(
-        """
-        <style>
-    html, body, .streamlit-container { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial; }
-    div[data-testid="stMarkdownContainer"] { max-width: 900px; white-space: normal; word-wrap: break-word; font-size:14px; line-height:1.45; }
-    div[data-testid="stMarkdownContainer"] h1 { font-size:20px; margin-bottom:8px; }
-    div[data-testid="stMarkdownContainer"] h2 { font-size:16px; margin-bottom:6px; }
-    div[data-testid="stMarkdownContainer"] pre, div[data-testid="stMarkdownContainer"] code { white-space:pre-wrap; word-break:break-word; }
-    .report-container { max-height:640px; overflow:auto; padding:10px; }
-    .stMarkdown { line-height: 1.45; }
-        </style>
-        """,
-        unsafe_allow_html=True,
+def parse_natural_language_query(query: str) -> dict:
+    """Parse natural language input to extract housing preferences."""
+    query_lower = query.lower()
+    
+    # Extract budget
+    budget_patterns = [
+        r'budget.*?(\d+(?:,\d+)*(?:\.\d+)?)\s*(?:million|m)',
+        r'(\d+(?:,\d+)*(?:\.\d+)?)\s*(?:million|m).*?budget',
+        r'under.*?(\d+(?:,\d+)*(?:\.\d+)?)\s*(?:million|m)',
+        r'(\d+(?:,\d+)*(?:\.\d+)?)\s*(?:million|m)',
+        r'₦\s*(\d+(?:,\d+)*(?:\.\d+)?)\s*(?:million|m)?',
+        r'ngn\s*(\d+(?:,\d+)*(?:\.\d+)?)\s*(?:million|m)?'
+    ]
+    
+    budget = 5000000  # default
+    for pattern in budget_patterns:
+        match = re.search(pattern, query_lower)
+        if match:
+            amount = float(match.group(1).replace(',', ''))
+            if 'million' in match.group(0) or 'm' in match.group(0):
+                budget = amount * 1000000
+            else:
+                budget = amount
+            break
+    
+    # Extract bedrooms
+    bedroom_patterns = [
+        r'(\d+)\s*(?:bedroom|bed|br)',
+        r'(\d+)\s*bed',
+        r'(\d+)br',
+    ]
+    
+    bedrooms = 3  # default
+    for pattern in bedroom_patterns:
+        match = re.search(pattern, query_lower)
+        if match:
+            bedrooms = int(match.group(1))
+            break
+    
+    # Extract city
+    nigerian_cities = [
+        'lagos', 'abuja', 'port harcourt', 'kano', 'ibadan', 'kaduna', 
+        'benin', 'jos', 'ilorin', 'enugu', 'aba', 'onitsha', 'warri',
+        'sokoto', 'calabar', 'uyo', 'makurdi', 'bauchi', 'gombe', 'yola'
+    ]
+    
+    city = "Lagos"  # default
+    for city_name in nigerian_cities:
+        if city_name in query_lower:
+            city = city_name.title()
+            break
+    
+    # Extract other preferences
+    furnished = 'furnished' in query_lower and 'unfurnished' not in query_lower
+    
+    return {
+        'budget': budget,
+        'bedrooms': bedrooms,
+        'city': city,
+        'furnished': furnished,
+        'query': query
+    }
+
+def display_property_card(property_data: dict):
+    """Display a single property as a card."""
+    with st.container():
+        st.markdown(f"""
+        <div class="property-card">
+            <div class="property-title">{property_data.get('Area', 'Unknown Area')}, {property_data.get('City', 'Unknown City')}</div>
+            <div class="property-price">₦{property_data.get('Price_NGN', 0):,}</div>
+            <div class="property-details">
+                🛏️ {property_data.get('Bedrooms', 'N/A')} bedrooms | 
+                📅 Available: {property_data.get('Availability', 'N/A')} | 
+                📱 Contact: {property_data.get('Contact', 'N/A')}
+            </div>
+            <div class="property-details">
+                📍 Source: {property_data.get('Source', 'N/A')}
+            </div>
+        """, unsafe_allow_html=True)
+        
+        # Display risk flags if any
+        risk_flags = property_data.get('RiskFlags', [])
+        if risk_flags:
+            st.markdown('<div class="risk-flag">', unsafe_allow_html=True)
+            st.write("⚠️ **Risk Flags:**")
+            for flag in risk_flags:
+                if isinstance(flag, dict):
+                    st.write(f"- **{flag.get('Flag', 'Unknown')}**: {flag.get('Reason', 'No reason provided')} (Confidence: {flag.get('Confidence', 0)*100:.0f}%)")
+            st.markdown('</div>', unsafe_allow_html=True)
+        
+        # Display safety notes
+        safety_notes = property_data.get('SafetyNotes', '')
+        if safety_notes:
+            st.markdown(f'<div class="safety-note">🛡️ <strong>Safety Notes:</strong> {safety_notes}</div>', unsafe_allow_html=True)
+        
+        # Display commute info if available
+        commute_info = property_data.get('CommuteToVictoriaIsland', '')
+        if commute_info and commute_info != 'N/A':
+            st.markdown(f'<div class="property-details">🚗 <strong>Commute:</strong> {commute_info}</div>', unsafe_allow_html=True)
+        
+        st.markdown('</div>', unsafe_allow_html=True)
+
+def display_negotiation_tips(tips_text: str):
+    """Extract and display negotiation tips from the report."""
+    st.markdown('<div class="tips-section">', unsafe_allow_html=True)
+    st.write("## 💡 Negotiation Tips & Next Steps")
+    
+    # Try to extract the tips section from the markdown
+    tips_match = re.search(r'\*\*Recommended Next Steps.*?\*\*:(.*?)(?:\n\n|\Z)', tips_text, re.DOTALL)
+    if tips_match:
+        tips_content = tips_match.group(1).strip()
+        # Split by numbered points
+        tips_list = re.split(r'\n\d+\.', tips_content)
+        for i, tip in enumerate(tips_list[1:], 1):  # Skip first empty element
+            tip = tip.strip()
+            if tip:
+                st.write(f"**{i}.** {tip}")
+    else:
+        # Fallback: show some general tips
+        general_tips = [
+            "Always verify property details independently using Google Maps and online searches.",
+            "Check agent credentials thoroughly - look for registered business information.",
+            "Conduct physical inspection before signing any agreement.",
+            "Negotiate price and payment terms - this is common in Nigeria.",
+            "Seek legal counsel before signing lease agreements.",
+            "Use secure payment methods like bank transfers, avoid large cash payments.",
+            "Verify security measures at the property.",
+            "Clarify utility payment responsibilities.",
+            "Ensure lease agreement is clear and legally binding.",
+            "Trust your instincts - if something feels off, walk away."
+        ]
+        for i, tip in enumerate(general_tips, 1):
+            st.write(f"**{i}.** {tip}")
+    
+    st.markdown('</div>', unsafe_allow_html=True)
+
+# Initialize session state
+if 'search_results' not in st.session_state:
+    st.session_state.search_results = None
+if 'last_query' not in st.session_state:
+    st.session_state.last_query = ""
+if 'is_processing' not in st.session_state:
+    st.session_state.is_processing = False
+
+# Main UI
+st.markdown('<div class="main-header">🏠 Hause Agent Naija</div>', unsafe_allow_html=True)
+st.markdown('<div class="sub-header">Your AI-Powered Nigerian Housing Assistant</div>', unsafe_allow_html=True)
+
+# Example queries section
+st.markdown("""
+<div class="example-queries">
+<strong>Try these example searches:</strong><br>
+• "I need a 3 bedroom apartment in Lagos under 5 million naira"<br>
+• "Looking for a 2 bedroom furnished place in Abuja, budget 8M"<br>
+• "Find me a 4 bedroom house in Port Harcourt for 6 million"<br>
+• "2br apartment in Ikeja Lagos, budget 3.5 million furnished"
+</div>
+""", unsafe_allow_html=True)
+
+# Main search interface
+search_query = st.text_input(
+    "🔍 Tell me what kind of home you're looking for:",
+    placeholder="e.g., I need a 3 bedroom apartment in Lagos under 5 million naira",
+    key="search_input"
 )
 
+# Sidebar for API configuration
+with st.sidebar:
+    st.header("⚙️ Configuration")
+    
+    # API Settings
+    with st.expander("API Settings", expanded=False):
+        api_key = st.text_input("Estate Intel API Key", value=os.getenv("ESTATE_INTEL_API_KEY", ""), type="password")
+        llm_key = st.text_input("LLM API Key (Gemini/OpenAI)", value=os.getenv('GEMINI_API_KEY', ''), type="password")
+        llm_provider = st.selectbox("LLM Provider", ["gemini", "openai"], index=0)
+    
+    # Mock mode toggle
+    _env_mock = os.getenv('MOCK_MODE') or os.getenv('USE_MOCKS')
+    default_mock = True if str(_env_mock).lower() in ('1', 'true', 'yes', 'y') else False
+    mock_mode = st.checkbox("Demo Mode (No API calls)", value=default_mock, 
+                           help="Use sample data for demonstration")
+    
+    if mock_mode:
+        st.info("🎭 Demo mode enabled - using sample data")
+    else:
+        st.warning("🔴 Live mode - requires valid API keys")
 
-def render_report_ui(report_text: str, summary_lines: int = 6, top_matches: list = None) -> None:
-    """Render a short summary and provide the full report inside a scrollable expander.
-
-    This avoids overflowing Markdown and keeps the UI plain. The full markdown is
-    available as a read-only text area and can optionally be rendered as formatted
-    markdown when the user requests it.
-    """
-    # Build a short summary from the first few non-empty non-code lines
-    lines = []
-    in_code = False
-    for raw in report_text.splitlines():
-        s = raw.strip()
-        if s.startswith("```"):
-            in_code = not in_code
-            continue
-        if in_code:
-            continue
-        if not s:
-            continue
-        lines.append(s)
-        if len(lines) >= summary_lines:
-            break
-
-    summary = "\n\n".join(lines) if lines else (report_text[:500] + ("..." if len(report_text) > 500 else ""))
-
-    st.subheader("Report summary")
-    st.markdown(summary)
-
-    # If top matches were provided, show a compact table above the full report
-    if top_matches:
-        try:
-            st.subheader("Top matches")
-            st.table(top_matches)
-        except Exception:
-            # If table rendering fails, fall back to simple markdown list
-            for m in top_matches:
-                st.markdown("- " + ", ".join(f"{k}: {v}" for k, v in (m or {}).items()))
-
-    with st.expander("Full report (markdown)"):
-        # Show formatted markdown automatically when possible, but keep raw markdown
-        # in a scrollable text area for fidelity & copy/paste.
-        md_to_render = None
-        try:
-            # Preprocess report text: strip common markdown fences and try to extract
-            # a pure JSON substring if the report embeds a JSON code block.
-            raw = report_text.strip()
-            # Look for ```json ... ``` or ``` ... ``` fenced blocks
-            m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", raw, flags=re.IGNORECASE)
-            if m:
-                candidate = m.group(1).strip()
-            else:
-                candidate = raw
-
-            # If the candidate contains additional text, try extracting the first JSON
-            if not (candidate.startswith('{') or candidate.startswith('[')):
-                # find first { or [ and last } or ] and slice
-                first_idx = None
-                for ch in ('{', '['):
-                    idx = candidate.find(ch)
-                    if idx != -1 and (first_idx is None or idx < first_idx):
-                        first_idx = idx
-                last_idx = None
-                for ch in ('}', ']'):
-                    idx = candidate.rfind(ch)
-                    if idx != -1 and (last_idx is None or idx > last_idx):
-                        last_idx = idx
-                if first_idx is not None and last_idx is not None and last_idx > first_idx:
-                    candidate = candidate[first_idx:last_idx+1]
-
-            parsed = json.loads(candidate)
-
-            # If parsed is a dict and contains a 'results' list, render that list as a table
-            if isinstance(parsed, dict) and isinstance(parsed.get('results'), list):
-                parsed_list = parsed.get('results')
-                try:
-                    import pandas as _pd
-                    df = _pd.json_normalize(parsed_list)
-                    st.subheader("Parsed results")
-                    st.dataframe(df)
-                except Exception:
-                    st.subheader("Parsed results")
-                    st.table([{k: v for k, v in d.items()} for d in parsed_list])
-                # Also create a small markdown summary for the remaining keys
-                md_lines = []
-                for key, val in parsed.items():
-                    if key == 'results':
-                        continue
-                    md_lines.append(f"**{key}**: `{val}`")
-                md_to_render = "\n\n".join(md_lines) if md_lines else None
-
-            # If parsed is a list of dicts, render it as a table (preferred)
-            elif isinstance(parsed, list) and all(isinstance(i, dict) for i in parsed):
-                try:
-                    import pandas as _pd
-                    df = _pd.json_normalize(parsed)
-                    st.subheader("Parsed list of results")
-                    st.dataframe(df)
-                except Exception:
-                    st.subheader("Parsed list of results")
-                    st.table([{k: v for k, v in d.items()} for d in parsed])
-                md_to_render = None
-
-            elif isinstance(parsed, dict):
-                # For a generic dict, show key/value pairs neatly
-                md_lines = []
-                for key, val in parsed.items():
-                    if isinstance(val, (dict, list)):
-                        try:
-                            md_lines.append(f"### {key}")
-                            md_lines.append('```json')
-                            md_lines.append(json.dumps(val, indent=2, ensure_ascii=False))
-                            md_lines.append('```')
-                        except Exception:
-                            md_lines.append(f"**{key}**: `{val}`")
-                    else:
-                        md_lines.append(f"**{key}**: `{val}`")
-                md_to_render = "\n\n".join(md_lines)
-
-            else:
-                # Fallback: render as formatted JSON code block
-                md_to_render = '```json\n' + json.dumps(parsed, indent=2, ensure_ascii=False) + '\n```'
-        except Exception:
-            md_to_render = None
-
-        # Fallback: treat the raw report text as markdown if no JSON conversion applied
-        if not md_to_render:
-            md_to_render = report_text
-
-        # Render formatted markdown by default for better readability
-        try:
-            st.markdown(md_to_render, unsafe_allow_html=False)
-        except Exception:
-            # Rendering can fail for unexpected content; fall back silently
-            pass
-
-        # Show raw markdown in a scrollable text area for fidelity & copy/paste
-        st.text_area("Full report (markdown)", value=report_text, height=420)
-        # Add download and copy actions
-        try:
-            st.download_button("Download report.md", data=report_text, file_name="report.md", mime="text/markdown")
-        except Exception:
-            # download_button may fail in some envs; ignore
-            pass
-        # copy-to-clipboard button using JS
-        copy_js = f"""
-        <button id='copy-report-btn' style='margin-top:8px;'>Copy report to clipboard</button>
-        <span id='copy-report-status' style='margin-left:8px;color:green'></span>
-        <script>
-        const txt = {json.dumps(report_text)};
-        document.getElementById('copy-report-btn').onclick = () => navigator.clipboard.writeText(txt)
-            .then(()=>{{
-                const s = document.getElementById('copy-report-status');
-                if(s){{ s.textContent = 'Copied!'; setTimeout(()=>s.textContent='',2000); }}
-            }})
-            .catch(()=>{{
-                const s = document.getElementById('copy-report-status');
-                if(s){{ s.textContent = 'Failed to copy'; setTimeout(()=>s.textContent='',2000); }}
-            }});
-        </script>
-        """
-        st.markdown(copy_js, unsafe_allow_html=True)
-
-
-def top_matches_from_results(results: list, user_city: str, budget: float, bedrooms: int, n: int = 3) -> list:
-    """Return a small list of top matches from raw results using simple heuristics.
-
-    Heuristic: prefer listings in the preferred city, that meet/exceed bedroom count,
-    within budget, and lower price.
-    """
-    if not results:
-        return []
-
-    def key_fn(item):
-        if not isinstance(item, dict):
-            return (0, 0, float('inf'))
-        price = item.get('Price_NGN') or item.get('price') or item.get('price_ngn') or item.get('price_ng')
-        try:
-            price_val = float(price)
-        except Exception:
-            price_val = float('inf')
-        city = (item.get('City') or item.get('city') or '').lower()
-        bedrooms_val = item.get('Bedrooms') or item.get('bedrooms') or 0
-        try:
-            bedrooms_val = int(bedrooms_val)
-        except Exception:
-            bedrooms_val = 0
-
-        city_match = 1 if user_city and user_city.strip().lower() and user_city.strip().lower() in city else 0
-        bedrooms_ok = 1 if bedrooms_val >= (bedrooms or 0) else 0
-        within_budget = 1 if (budget and price_val != float('inf') and price_val <= float(budget)) else 0
-        # sort by: within_budget desc, bedrooms_ok desc, city_match desc, price asc
-        return ( -within_budget, -bedrooms_ok, -city_match, price_val)
-
-    sorted_results = sorted(results, key=key_fn)
-    top = []
-    for r in sorted_results[:n]:
-        if not isinstance(r, dict):
-            continue
-        top.append({
-            'City': r.get('City') or r.get('city'),
-            'Area': r.get('Area') or r.get('area') or r.get('neighborhood'),
-            'Price_NGN': r.get('Price_NGN') or r.get('price') or r.get('price_ngn'),
-            'Bedrooms': r.get('Bedrooms') or r.get('bedrooms'),
-            'Source': r.get('Source') or r.get('source'),
-            'Contact': r.get('Contact') or r.get('contact')
-        })
-    return top
-
-
-st.sidebar.header("Insert your API & demo details")
-api_key = st.sidebar.text_input("Estate Intel API Key", value=os.getenv("ESTATE_INTEL_API_KEY", ""))
-endpoint = st.sidebar.selectbox("Endpoint", ["locations", "prices", "indices", "property"])
-sector = st.sidebar.selectbox("Sector", ["residential", "land", "commercial"])
-country_code = st.sidebar.text_input("Country Code (optional)", value="NG")
-slug = st.sidebar.text_input("Slug (optional)")
-location_query = st.sidebar.text_input("Location / City (optional)", value="Lagos")
-limit = st.sidebar.number_input("Limit", min_value=1, max_value=100, value=10)
-cache_ttl = st.sidebar.number_input("Cache TTL (seconds)", min_value=0, value=300)
-
-st.sidebar.markdown("---")
-st.sidebar.header("Crew Inputs")
-user_budget = st.sidebar.number_input("User budget (NGN)", value=5000000)
-user_city = st.sidebar.text_input("Preferred city", value="Lagos")
-user_bedrooms = st.sidebar.number_input("Bedrooms", min_value=0, value=3)
-_env_mock = os.getenv('MOCK_MODE') or os.getenv('USE_MOCKS')
-default_mock = True if str(_env_mock).lower() in ('1', 'true', 'yes', 'y') else False
-mock_mode = st.sidebar.checkbox("Use mocked/demo data (no API/LLM calls)", value=default_mock, help="Enable to demo without calling live APIs or LLMs")
-
-# Optional: keep LLM provider/key hidden in an expander to reduce clutter
-with st.sidebar.expander("LLM / Gemini key (optional)", expanded=False):
-    llm_provider = st.selectbox("LLM provider", ["gemini", "openai"], index=0)
-    llm_key = st.text_input("LLM API Key (Gemini/OpenAI)", value=os.getenv('GEMINI_API_KEY', ''))
-
-st.markdown("---")
-
-# Single combined action: fetch estate data (or use mock), show it, then run the crew and
-# render the final report. This removes the need for separate buttons.
-if st.button("Generate Result"):
-    # Fetch estate data first
-    with st.spinner("Fetching estate data..."):
-        if mock_mode:
-            results = [
-                {"City": "Lagos", "Area": "Lekki Phase 1", "Price_NGN": 7000000, "Bedrooms": 4, "Availability": "Immediately", "Contact": "+2348034567890", "Source": "PropertyPro.ng"},
-                {"City": "Lagos", "Area": "Ikeja", "Price_NGN": 3500000, "Bedrooms": 3, "Availability": "Immediately", "Contact": "+2349012345678", "Source": "PropertyPro.ng"},
-                {"City": "Abuja", "Area": "Maitama", "Price_NGN": 15000000, "Bedrooms": 5, "Availability": "2024-09-01", "Contact": "+2349098765432", "Source": "PrivateProperty.com.ng"},
-            ]
-            resp = None
-        else:
-            tool = EstateIntelTool()
-            q = location_query.strip() if location_query else None
-            resp = tool._run(query=q, api_key=api_key or None, sector=sector, country_code=country_code or None, slug=slug or None, limit=limit, endpoint=endpoint, cache_ttl=cache_ttl)
-
-    # Normalize response
-    results = None if 'results' not in locals() else results
-    if resp is not None:
-        if isinstance(resp, dict) and "results" in resp and isinstance(resp["results"], list):
-            results = resp["results"]
-        elif isinstance(resp, dict) and resp.get("success") and isinstance(resp.get("results"), list):
-            results = resp.get("results")
-        elif isinstance(resp, list):
-            results = resp
-        else:
-            # Render non-list responses compactly and stop
-            if isinstance(resp, dict):
-                for k, v in resp.items():
-                    st.markdown(f"**{k}**: `{v}`")
-            else:
-                st.write(resp)
-            st.stop()
-
-    if not results:
-        st.info("No estate results found.")
-        st.stop()
-
-    # Show fetched listings
+# Process search when query changes or is submitted
+if search_query and search_query != st.session_state.last_query and not st.session_state.is_processing:
+    st.session_state.last_query = search_query
+    st.session_state.is_processing = True
+    
+    # Parse the natural language query
+    preferences = parse_natural_language_query(search_query)
+    
+    # Display parsed preferences
+    with st.container():
+        st.markdown('<div class="chat-container">', unsafe_allow_html=True)
+        st.write(f"**Understanding your request:**")
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.metric("Budget", f"₦{preferences['budget']:,}")
+        with col2:
+            st.metric("Bedrooms", preferences['bedrooms'])
+        with col3:
+            st.metric("City", preferences['city'])
+        with col4:
+            st.metric("Furnished", "Yes" if preferences['furnished'] else "No")
+        st.markdown('</div>', unsafe_allow_html=True)
+    
+    # Show processing status
+    status_container = st.container()
+    with status_container:
+        st.markdown('<div class="status-processing">🔄 Processing your request...</div>', unsafe_allow_html=True)
+        progress_bar = st.progress(0)
+        status_text = st.empty()
+        
+        # Simulate processing steps
+        status_text.text("Step 1/4: Fetching available properties...")
+        progress_bar.progress(25)
+        time.sleep(1)
+        
+        status_text.text("Step 2/4: Matching your preferences...")
+        progress_bar.progress(50)
+        time.sleep(1)
+        
+        status_text.text("Step 3/4: Checking for risks and scams...")
+        progress_bar.progress(75)
+        time.sleep(1)
+        
+        status_text.text("Step 4/4: Generating your personalized report...")
+        progress_bar.progress(100)
+        time.sleep(1)
+    
+    # Process the request
     try:
-        import pandas as pd
-        df = pd.json_normalize(results)
-        st.subheader("Fetched listings")
-        st.dataframe(df)
-    except Exception:
-        st.subheader("Fetched listings")
-        if isinstance(results, list) and len(results) > 0 and isinstance(results[0], dict):
-            st.table([{k: v for k, v in r.items() if isinstance(v, (str, int, float, bool, type(None)))} for r in results])
-        else:
-            st.write(results)
-
-    st.download_button(label="Download fetched JSON", data=json.dumps(results, indent=2), file_name="estate_results.json", mime="application/json")
-
-    # Now run the crew pipeline using the same UI-provided LLM key and inputs
-    with st.spinner("Running crew pipeline (scrape → match → risk → report)..."):
-        # If mock mode, generate mocked report and show
         if mock_mode:
-            report_text = "# Mocked Housing Report\n\nThis is a mocked demo report for **{loc}**.\n\n- 3 top matches, 2 low-risk, 1 verify contact.\n\n(Enable real mode to use live API and LLM.)".format(loc=location_query)
-            with open('report.md','w',encoding='utf-8') as f:
-                f.write(report_text)
-            st.success("Mock demo finished — displaying generated mocked report.md")
-            # Provide a small top-matches summary based on the mocked results
-            top_matches = top_matches_from_results(results, user_city, user_budget, user_bedrooms, n=3)
-            render_report_ui(report_text, top_matches=top_matches)
+            # Use mock data
+            mock_results = [
+                {
+                    "City": preferences['city'],
+                    "Area": "Lekki Phase 1" if preferences['city'] == "Lagos" else "Maitama",
+                    "Price_NGN": min(preferences['budget'] * 0.8, 7000000),
+                    "Bedrooms": preferences['bedrooms'],
+                    "Availability": "Immediately",
+                    "Contact": "+2348034567890",
+                    "Source": "PropertyPro.ng",
+                    "Furnished": preferences['furnished'],
+                    "RiskFlags": [],
+                    "AffordabilityBand": "Affordable",
+                    "SafetyNotes": f"Generally considered a safe area in {preferences['city']}.",
+                    "CommuteToVictoriaIsland": "Estimated 20-25 minutes" if preferences['city'] == "Lagos" else "N/A"
+                },
+                {
+                    "City": preferences['city'],
+                    "Area": "Ikeja" if preferences['city'] == "Lagos" else "Garki",
+                    "Price_NGN": min(preferences['budget'] * 0.6, 4500000),
+                    "Bedrooms": preferences['bedrooms'],
+                    "Availability": "2024-10-01",
+                    "Contact": "+2349012345678",
+                    "Source": "ToLet.com.ng",
+                    "Furnished": preferences['furnished'],
+                    "RiskFlags": [],
+                    "AffordabilityBand": "Very Affordable",
+                    "SafetyNotes": "Verify specific neighborhood security measures.",
+                    "CommuteToVictoriaIsland": "Estimated 30-40 minutes" if preferences['city'] == "Lagos" else "N/A"
+                }
+            ]
+            
+            # Create mock report text
+            report_text = f"""# Housing Report for {preferences['city']}
+
+Based on your budget of ₦{preferences['budget']:,} for a {preferences['bedrooms']} bedroom {'furnished' if preferences['furnished'] else 'unfurnished'} property in {preferences['city']}, here are your best options:
+
+**Recommended Next Steps and Negotiation Tips:**
+
+1. **Verify Property Details:** Independently verify the property's existence and details using Google Maps and online searches.
+2. **Agent Verification:** Check agent credentials thoroughly and look for registered business information.
+3. **Physical Inspection:** Conduct thorough inspection before signing any agreement.
+4. **Negotiation:** Price negotiation is common in Nigeria - research average prices for the area.
+5. **Legal Counsel:** Seek legal advice before signing lease agreements.
+"""
+            
+            st.session_state.search_results = {
+                'properties': mock_results,
+                'report': report_text,
+                'preferences': preferences
+            }
+            
         else:
-            # Ensure LLM key mapping (Gemini -> OPENAI) is applied
-            try:
-                from dotenv import load_dotenv as _load_dotenv
-                _load_dotenv(os.path.join(ROOT, '.env'))
-            except Exception:
-                pass
-
-            if llm_key:
-                if llm_provider == 'gemini':
-                    os.environ['OPENAI_API_KEY'] = llm_key
-                    os.environ['GEMINI_API_KEY'] = llm_key
-                else:
-                    os.environ['OPENAI_API_KEY'] = llm_key
-            else:
-                if not os.getenv('OPENAI_API_KEY') and os.getenv('GEMINI_API_KEY'):
-                    os.environ['OPENAI_API_KEY'] = os.getenv('GEMINI_API_KEY')
-
-            if not os.getenv('OPENAI_API_KEY'):
-                st.error("No LLM API key found. Please paste your Gemini or OpenAI API key into 'LLM API Key' in the sidebar before generating results.")
+            # Real processing
+            if not llm_key:
+                st.error("❌ Please provide an LLM API key in the sidebar for live mode.")
+                st.session_state.is_processing = False
                 st.stop()
-
-            # instantiate crew and tools and run
+            
+            # Set up environment
+            if llm_provider == 'gemini':
+                os.environ['OPENAI_API_KEY'] = llm_key
+                os.environ['GEMINI_API_KEY'] = llm_key
+            else:
+                os.environ['OPENAI_API_KEY'] = llm_key
+            
+            # Run the crew
             crew_instance = HauseAgentNaija()
             estate_tool = EstateIntelTool()
             setattr(crew_instance, "_tool_registry", {"estate_tool": estate_tool})
-
+            
             inputs = {
                 'topic': 'Housing search',
-                'user_budget': str(user_budget),
-                'user_city': user_city,
-                'user_bedrooms': str(user_bedrooms),
-                'location_query': location_query,
+                'user_budget': str(preferences['budget']),
+                'user_city': preferences['city'],
+                'user_bedrooms': str(preferences['bedrooms']),
+                'location_query': preferences['city'],
                 'current_year': str(datetime.now().year)
             }
-
+            
+            crew_instance.crew().kickoff(inputs=inputs)
+            
+            # Read the generated report
             try:
-                crew_instance.crew().kickoff(inputs=inputs)
-                st.success("Crew run finished — displaying generated report.md")
-                try:
-                    with open('report.md','r',encoding='utf-8') as f:
-                        report_text = f.read()
-                        # provide top matches summary alongside the full report
-                        top_matches = top_matches_from_results(results, user_city, user_budget, user_bedrooms, n=3)
-                        render_report_ui(report_text, top_matches=top_matches)
-                except Exception as e:
-                    st.warning(f'Could not open report.md: {e}')
-            except Exception as e:
-                msg = str(e)
-                if 'api_key' in msg.lower() or 'authentication' in msg.lower():
-                    st.error("Authentication to the LLM failed. Ensure you provided a valid Gemini or OpenAI API key in the sidebar, or set GEMINI_API_KEY/OPENAI_API_KEY in .env.")
-                else:
-                    st.error(f'Crew run failed: {e}')
+                with open('report.md', 'r', encoding='utf-8') as f:
+                    report_content = f.read()
+                    
+                # Try to extract JSON from the report
+                json_match = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', report_content, re.IGNORECASE)
+                properties = []
+                if json_match:
+                    try:
+                        properties = json.loads(json_match.group(1).strip())
+                    except:
+                        properties = []
+                
+                st.session_state.search_results = {
+                    'properties': properties,
+                    'report': report_content,
+                    'preferences': preferences
+                }
+            except FileNotFoundError:
+                st.error("❌ Report file not found. Please try again.")
+                st.session_state.is_processing = False
+                st.stop()
+        
+        # Clear processing status
+        status_container.empty()
+        st.markdown('<div class="status-complete">✅ Search completed successfully!</div>', unsafe_allow_html=True)
+        
+    except Exception as e:
+        st.error(f"❌ An error occurred: {str(e)}")
+        status_container.empty()
+    
+    st.session_state.is_processing = False
 
-st.markdown("---")
-st.write("Project: live demo of the Estate Intel integrated agents.")
+# Display results if available
+if st.session_state.search_results and not st.session_state.is_processing:
+    results = st.session_state.search_results
+    
+    st.write("---")
+    st.write(f"## 🏡 Found {len(results['properties'])} properties matching your criteria")
+    
+    # Display properties as cards
+    for i, property_data in enumerate(results['properties'], 1):
+        st.write(f"### Property {i}")
+        display_property_card(property_data)
+    
+    # Display negotiation tips
+    if 'report' in results:
+        display_negotiation_tips(results['report'])
+    
+    # Download options
+    st.write("---")
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("🔄 Search Again"):
+            st.session_state.search_results = None
+            st.session_state.last_query = ""
+            st.rerun()
+    
+    with col2:
+        if 'report' in results:
+            st.download_button(
+                "📄 Download Full Report",
+                data=results['report'],
+                file_name=f"housing_report_{results['preferences']['city']}_{datetime.now().strftime('%Y%m%d')}.md",
+                mime="text/markdown"
+            )
 
-
+# Footer
+st.write("---")
+st.markdown("""
+<div style="text-align: center; color: #666; padding: 20px;">
+    <p>🏠 <strong>Hause Agent Naija</strong> - Your trusted AI assistant for finding homes in Nigeria</p>
+    <p>Built with ❤️ for Nigerian home seekers</p>
+</div>
+""", unsafe_allow_html=True)
